@@ -1,0 +1,60 @@
+{
+  "name": "kal",
+  "displayName": "Kal",
+  "description": "Opens your day where you left it: yesterday's commits, unfinished work, and the note you wrote to yourself.",
+  "version": "1.0.0",
+  "publisher": "dhritidipta",
+  "license": "MIT",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "keywords": ["standup", "git", "journal", "morning"],
+  "icon": "media/icon.png",
+  "main": "./src/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Kal runs git in your folders."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "kal.open", "title": "Open the Morning Page", "category": "Kal" },
+      { "command": "kal.note", "title": "Leave a Note for Tomorrow", "category": "Kal" },
+      { "command": "kal.standup", "title": "Copy Standup", "category": "Kal" }
+    ],
+    "configuration": {
+      "title": "Kal",
+      "properties": {
+        "kal.folders": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "Folders to look for repositories in, besides the open workspace. Each can be a repository or a folder that holds several, such as `C:\\\\dev`."
+        },
+        "kal.openEachMorning": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the morning page by itself the first time VS Code starts each day."
+        },
+        "kal.dayStartsAt": {
+          "type": "number",
+          "default": 4,
+          "minimum": 0,
+          "maximum": 11,
+          "description": "The hour a new day begins. Commits made before it count for the day before, for those who work past midnight."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test",
+    "package": "vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.0.0"
+  }
+}
