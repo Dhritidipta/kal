@@ -2,7 +2,7 @@
   "name": "kal",
   "displayName": "Kal",
   "description": "Opens your day where you left it: yesterday's commits, unfinished work, and the note you wrote to yourself.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "dhritidipta",
   "license": "MIT",
   "private": true,
@@ -38,7 +38,7 @@
         "kal.openEachMorning": {
           "type": "boolean",
           "default": true,
-          "description": "Open the morning page by itself the first time VS Code starts each day."
+          "description": "Open the morning page by itself the first time you start or return to VS Code each day."
         },
         "kal.dayStartsAt": {
           "type": "number",

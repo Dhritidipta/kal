@@ -53,7 +53,7 @@ test('no commits at all is a normal morning', () => {
 });
 
 test('unfinished work is counted in words', () => {
-  assert.equal(describeOpen({ files: ['a'], ahead: 2, stashes: 2 }), '1 changed file, 2 commits to push, 2 stashes');
+  assert.equal(describeOpen({ files: ['a'], ahead: 2, hasUpstream: true, stashes: 2 }), '1 changed file, 2 commits to push, 2 stashes');
 });
 
 test('the standup uses the note for today, and unfinished work without one', () => {
@@ -71,14 +71,14 @@ test('status output is read correctly, including names with spaces and renames',
     'u UU N... 100644 100644 100644 100644 a b c clash.js',
     '? extra file.md', '',
   ].join('\n'));
-  assert.deepEqual(status, { branch: 'feature/x', ahead: 3, files: ['my notes.txt', 'new name.js', 'clash.js', 'extra file.md'] });
+  assert.deepEqual(status, { branch: 'feature/x', ahead: 3, hasUpstream: true, files: ['my notes.txt', 'new name.js', 'clash.js', 'extra file.md'] });
 });
 
 test('the page escapes everything that comes from outside', () => {
   const nasty = '<img src=x onerror=alert(1)>"\'';
   const briefing = buildBriefing([repository(nasty, [[at(28, 10), nasty]], { files: [nasty], branch: nasty })], NOW, 4);
   const html = renderPage({
-    briefing, now: NOW, nonce: 'n', hasRepositories: true, script: 's', style: 'c', cspSource: 'x',
+    briefing, now: NOW, nonce: 'n', hasRepositories: true, unreadable: [], script: 's', style: 'c', cspSource: 'x',
     journal: { note: `</textarea>${nasty}` }, noteAge: 'yesterday', place: { label: nasty, line: 4, text: nasty },
   });
   assert.doesNotMatch(html, /<img/);
@@ -88,7 +88,7 @@ test('the page escapes everything that comes from outside', () => {
 
 test('an arrived note is shown on top, and the box for tomorrow starts empty', () => {
   const page = (noteAge) => renderPage({
-    briefing: buildBriefing([], NOW, 4), now: NOW, nonce: 'n', hasRepositories: true, script: 's', style: 'c', cspSource: 'x',
+    briefing: buildBriefing([], NOW, 4), now: NOW, nonce: 'n', hasRepositories: true, unreadable: [], script: 's', style: 'c', cspSource: 'x',
     journal: { note: 'call Bo' }, noteAge, place: null,
   });
   assert.match(page('yesterday'), /a note yesterday<\/h2><p>call Bo<[\s\S]*first\?"><\/textarea>/);
@@ -146,5 +146,31 @@ test('a real repository is read: only your commits, stashes and new files', asyn
 
 test('a repository without commits, and a folder without a repository, do no harm', async () => {
   assert.deepEqual((await inspect(path.join(root, 'two'))).commits, []);
-  assert.equal(await inspect(path.join(root, 'plain folder')), null);
+  assert.equal((await inspect(path.join(root, 'plain folder'))).isUnreadable, true);
+});
+
+test('a branch that was never pushed counts its commits, but only if there is somewhere to push', async () => {
+  const folder = path.join(root, 'three');
+  const here = (...args) => run(folder, ...args);
+  fs.mkdirSync(folder);
+  here('init', '-q', '-b', 'main');
+  here('config', 'user.email', 'me@example.com');
+  here('config', 'user.name', 'Me');
+  here('config', 'commit.gpgsign', 'false');
+  here('commit', '-q', '--allow-empty', '-m', 'One');
+  assert.equal((await inspect(folder)).ahead, 0);
+  here('init', '-q', '--bare', path.join(root, 'plain folder', 'remote.git'));
+  here('remote', 'add', 'origin', path.join(root, 'plain folder', 'remote.git'));
+  here('push', '-q', '-u', 'origin', 'main');
+  here('checkout', '-q', '-b', 'topic');
+  here('commit', '-q', '--allow-empty', '-m', 'Two');
+  assert.equal((await inspect(folder)).ahead, 1);
+});
+
+test('the page names repositories that git refused to read', () => {
+  const html = renderPage({
+    briefing: buildBriefing([], NOW, 4), now: NOW, nonce: 'n', hasRepositories: true, unreadable: ['a<b'],
+    script: 's', style: 'c', cspSource: 'x', journal: { note: '' }, noteAge: '', place: null,
+  });
+  assert.match(html, /could not read a&lt;b\./);
 });

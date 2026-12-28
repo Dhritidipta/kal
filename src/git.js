@@ -1,5 +1,6 @@
 const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 
 const TIMEOUT_MS = 10_000;
@@ -25,7 +26,7 @@ async function findRepositories(folders) {
   const found = new Map();
   const add = (folder) => found.set(process.platform === 'win32' ? folder.toLowerCase() : folder, folder);
   await Promise.all(folders.map(async (given) => {
-    const folder = path.resolve(given);
+    const folder = path.resolve(given.replace(/^~(?=$|[\\/])/, os.homedir()));
     const root = await git(folder, 'rev-parse', '--show-toplevel');
     if (root) {
       add(path.resolve(root.trim()));
@@ -49,11 +50,13 @@ function parseCommits(output) {
 
 /** Counts from `git status --porcelain=v2 --branch`, which is made for programs to read. */
 function parseStatus(output) {
-  const status = { branch: '', ahead: 0, files: [] };
+  const status = { branch: '', ahead: 0, hasUpstream: false, files: [] };
   for (const line of output.split('\n')) {
     if (line.startsWith('# branch.head ')) status.branch = line.slice(14);
-    else if (line.startsWith('# branch.ab ')) status.ahead = Number(/\+(\d+)/.exec(line)[1]);
-    else if (line.startsWith('? ')) status.files.push(line.slice(2));
+    else if (line.startsWith('# branch.ab ')) {
+      status.hasUpstream = true;
+      status.ahead = Number(/\+(\d+)/.exec(line)[1]);
+    } else if (line.startsWith('? ')) status.files.push(line.slice(2));
     else if (line.startsWith('1 ')) status.files.push(line.split(' ').slice(8).join(' '));
     else if (line.startsWith('2 ')) status.files.push(line.split(' ').slice(9).join(' ').split('\t')[0]);
     else if (line.startsWith('u ')) status.files.push(line.split(' ').slice(10).join(' '));
@@ -61,14 +64,22 @@ function parseStatus(output) {
   return status;
 }
 
-/** Your recent commits in one repository and whatever is unfinished in it. Null if git can't read it. */
+/** A new branch follows nothing yet, so its commits have to be compared with every remote branch. */
+async function countNeverPushed(folder) {
+  if (!(await git(folder, 'remote'))?.trim()) return 0;
+  return Number(await git(folder, 'rev-list', '--count', 'HEAD', '--not', '--remotes')) || 0;
+}
+
+/** Your recent commits in one repository and whatever is unfinished in it. `isUnreadable` if git refuses. */
 async function inspect(folder) {
   const [email, status, stashes] = await Promise.all([
     git(folder, 'config', 'user.email'),
     git(folder, '-c', 'core.quotepath=off', 'status', '--porcelain=v2', '--branch'),
     git(folder, 'stash', 'list', '--format=%gs'),
   ]);
-  if (status === null) return null;
+  const name = path.basename(folder);
+  if (status === null) return { folder, name, isUnreadable: true };
+  const { hasUpstream, ahead, ...rest } = parseStatus(status);
   const author = email?.trim();
   const log = author && await git(
     folder, 'log', '--branches', 'HEAD', '--no-merges', '--fixed-strings', `--author=<${author}>`,
@@ -76,10 +87,11 @@ async function inspect(folder) {
   );
   return {
     folder,
-    name: path.basename(folder),
+    name,
     commits: parseCommits(log || ''),
     stashes: (stashes || '').split('\n').filter(Boolean).length,
-    ...parseStatus(status),
+    ...rest,
+    ahead: hasUpstream ? ahead : await countNeverPushed(folder),
   };
 }
 

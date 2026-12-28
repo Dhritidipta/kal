@@ -7,7 +7,7 @@ the two: it opens your day where you left it, and passes notes to the next one.
 
 ## What you get
 
-The first time VS Code starts each day, a page shows:
+The first time you start or return to VS Code each day, a page shows:
 
 - **The note you left yourself** for today
 - **Where your cursor was**, one click away
@@ -26,10 +26,10 @@ The first time VS Code starts each day, a page shows:
 ## Install
 
 In VS Code, open the Extensions view, choose **Install from VSIX…** in its `…`
-menu, and pick `kal-1.0.0.vsix`. Or run:
+menu, and pick `kal-1.1.0.vsix`. Or run:
 
 ```
-code --install-extension kal-1.0.0.vsix
+code --install-extension kal-1.1.0.vsix
 ```
 
 Then add the folder where you keep your projects to the setting **Kal: Folders**.
@@ -60,7 +60,7 @@ runtime dependencies and no build step.
 ```
 npm install
 npm test
-npm run package    # makes kal-1.0.0.vsix
+npm run package    # makes kal-1.1.0.vsix
 ```
 
 Press F5 in VS Code to try a change in a second window.

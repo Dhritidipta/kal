@@ -20,8 +20,10 @@ function foldersToSearch() {
 
 async function gather(now) {
   const folders = await findRepositories(foldersToSearch());
-  const repositories = (await Promise.all(folders.map(inspect))).filter(Boolean);
-  return { repositories, briefing: buildBriefing(repositories, now, dayStartsAt()) };
+  const inspected = await Promise.all(folders.map(inspect));
+  const repositories = inspected.filter(({ isUnreadable }) => !isUnreadable);
+  const unreadable = inspected.filter(({ isUnreadable }) => isUnreadable).map(({ name }) => name);
+  return { repositories, unreadable, briefing: buildBriefing(repositories, now, dayStartsAt()) };
 }
 
 /** Notes older than today are what you told yourself; one written today is still being written. */
@@ -32,7 +34,7 @@ function noteAge(journal, now) {
 
 async function refresh(context, journal) {
   const now = new Date();
-  const { repositories, briefing } = await gather(now);
+  const { repositories, unreadable, briefing } = await gather(now);
   if (!panel) return;
   const saved = journal.read();
   const asset = (name) => panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', name));
@@ -44,6 +46,7 @@ async function refresh(context, journal) {
     now,
     nonce: crypto.randomBytes(16).toString('hex'),
     hasRepositories: repositories.length > 0,
+    unreadable,
     script: asset('page.js'),
     style: asset('page.css'),
     cspSource: panel.webview.cspSource,
@@ -73,7 +76,9 @@ async function receive({ type, value }, context, journal) {
     await journal.writeNote(note, new Date(), dayStartsAt());
     panel?.webview.postMessage({ type: 'saved', text: note ? 'Saved. You will see it next time.' : '' });
   } else if (type === 'done') {
-    await journal.writeNote('', new Date(), dayStartsAt());
+    // A new note may have just replaced the one that was shown, and that one must stay.
+    const now = new Date();
+    if (noteAge(journal.read(), now) !== 'today') await journal.writeNote('', now, dayStartsAt());
     await refresh(context, journal);
   } else if (type === 'place') {
     await returnToPlace(journal);
@@ -120,6 +125,8 @@ function followCursor(context, journal) {
   const remember = (editor) => {
     clearTimeout(timer);
     if (editor?.document.uri.scheme !== 'file') return;
+    // Commit messages are written in files too, but nobody wants to go back to one.
+    if (/[\\/]\.git[\\/]/.test(editor.document.uri.fsPath)) return;
     timer = setTimeout(() => {
       if (editor.document.isClosed) return;
       const { line } = editor.selection.active;
@@ -153,9 +160,14 @@ async function activate(context) {
     vscode.commands.registerCommand('kal.standup', () => copyStandup(journal)),
   );
   followCursor(context, journal);
-  if (settings().get('openEachMorning') && await journal.isFirstOpening(new Date(), dayStartsAt())) {
-    await openPage(context, journal);
-  }
+  const openIfMorning = async () => {
+    if (settings().get('openEachMorning') && await journal.isFirstOpening(new Date(), dayStartsAt())) {
+      await openPage(context, journal);
+    }
+  };
+  // Many people never close VS Code, so a new day can also begin by coming back to it.
+  context.subscriptions.push(vscode.window.onDidChangeWindowState(({ focused }) => { if (focused) openIfMorning(); }));
+  await openIfMorning();
 }
 
 module.exports = { activate };

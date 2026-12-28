@@ -33,7 +33,7 @@ function greeting(hour) {
  * The morning page. `nonce` lets only our own script and style run, and every
  * word that comes from a repository or a note is escaped.
  */
-function renderPage({ briefing, journal, noteAge, place, now, nonce, hasRepositories, script, style, cspSource }) {
+function renderPage({ briefing, journal, noteAge, place, now, nonce, hasRepositories, unreadable, script, style, cspSource }) {
   const last = briefing.last;
   // A note from today is still being written. An older one has arrived.
   const hasArrived = journal.note && noteAge !== 'today';
@@ -64,7 +64,8 @@ ${place ? `<section><h2>Your cursor was last here</h2><p><button class="link" id
   </section>
   <section>
     <h2>Left open</h2>
-    ${briefing.open.length ? openList(briefing.open) : '<p>Nothing. Everything is committed and pushed.</p>'}
+    ${briefing.open.length ? openList(briefing.open) : '<p>Nothing. No changes, stashes or commits are waiting.</p>'}
+    ${unreadable.length ? `<p>Git could not read ${escape(unreadable.join(', '))}. Run "git status" there to see why.</p>` : ''}
   </section>
 </div>
 <section>
