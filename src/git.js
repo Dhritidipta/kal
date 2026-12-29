@@ -2,13 +2,19 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { GIT_PATTERN, findPromises } = require('./promises');
 
 const TIMEOUT_MS = 10_000;
 const LOOK_BACK_DAYS = 14;
+const MAX_BRANCHES = 20;
 const FIELD = '\x1f';
 
 // A repository's own settings can name programs for git to start. These two would run while only looking.
 const NO_PROGRAMS = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false'];
+// Only the changed lines, in a shape that the user's own settings cannot alter. Shows no diff through a program either.
+const PLAIN_DIFF = [
+  '--patch', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', `-G${GIT_PATTERN}`,
+];
 
 /** Runs git and returns its output, or null if it failed for any reason. */
 function git(folder, ...args) {
@@ -52,50 +58,89 @@ function parseCommits(output) {
   });
 }
 
-/** Counts from `git status --porcelain=v2 --branch`, which is made for programs to read. */
+/** Reads `git status --porcelain=v2 --branch`, which is made for programs. `newFiles` are those git does not follow yet. */
 function parseStatus(output) {
-  const status = { branch: '', ahead: 0, hasUpstream: false, files: [] };
+  const status = { branch: '', ahead: 0, hasUpstream: false, files: [], newFiles: [] };
   for (const line of output.split('\n')) {
     if (line.startsWith('# branch.head ')) status.branch = line.slice(14);
     else if (line.startsWith('# branch.ab ')) {
       status.hasUpstream = true;
       status.ahead = Number(/\+(\d+)/.exec(line)[1]);
-    } else if (line.startsWith('? ')) status.files.push(line.slice(2));
-    else if (line.startsWith('1 ')) status.files.push(line.split(' ').slice(8).join(' '));
+    } else if (line.startsWith('? ')) {
+      status.files.push(line.slice(2));
+      status.newFiles.push(line.slice(2));
+    } else if (line.startsWith('1 ')) status.files.push(line.split(' ').slice(8).join(' '));
     else if (line.startsWith('2 ')) status.files.push(line.split(' ').slice(9).join(' ').split('\t')[0]);
     else if (line.startsWith('u ')) status.files.push(line.split(' ').slice(10).join(' '));
   }
   return status;
 }
 
-/** A new branch follows nothing yet, so its commits have to be compared with every remote branch. */
-async function countNeverPushed(folder) {
-  if (!(await git(folder, 'remote'))?.trim()) return 0;
-  return Number(await git(folder, 'rev-list', '--count', 'HEAD', '--not', '--remotes')) || 0;
+/** How many commits of `reference` are on no remote branch. */
+async function countNeverPushed(folder, reference) {
+  return Number(await git(folder, 'rev-list', '--count', reference, '--not', '--remotes')) || 0;
 }
+
+/**
+ * Your other branches with commits that exist only on this computer, as `{ name, ahead }`.
+ * One whose remote branch is gone was most likely merged there, so it is not reported.
+ */
+async function findUnpushedBranches(folder, currentBranch) {
+  const output = await git(
+    folder, 'for-each-ref', 'refs/heads', '--sort=-committerdate', `--count=${MAX_BRANCHES}`,
+    `--format=%(refname:lstrip=2)${FIELD}%(upstream:track)`,
+  );
+  const names = (output ?? '').split('\n').filter(Boolean)
+    .map((line) => line.split(FIELD))
+    .filter(([name, track]) => name !== currentBranch && track !== '[gone]')
+    .map(([name]) => name);
+  const branches = await Promise.all(names.map(async (name) => (
+    { name, ahead: await countNeverPushed(folder, `refs/heads/${name}`) }
+  )));
+  return branches.filter(({ ahead }) => ahead);
+}
+
+/** What waits to be pushed. Without a remote there is nowhere to push to, so nothing waits. */
+async function findUnpushed(folder, { branch, ahead, hasUpstream }) {
+  if (!(await git(folder, 'remote'))?.trim()) return { ahead: 0, branches: [] };
+  return {
+    // A new branch follows nothing yet, so git status cannot count for it.
+    ahead: hasUpstream ? ahead : await countNeverPushed(folder, 'HEAD'),
+    branches: await findUnpushedBranches(folder, branch),
+  };
+}
+
+/** What only you did lately, in every local branch. */
+const yourRecentLog = (author) => [
+  'log', '--branches', 'HEAD', '--no-merges', '--fixed-strings', `--author=<${author}>`, `--since=${LOOK_BACK_DAYS} days ago`,
+];
 
 /** Your recent commits in one repository and whatever is unfinished in it. `isUnreadable` if git refuses. */
 async function inspect(folder) {
-  const [email, status, stashes] = await Promise.all([
+  const [email, statusOutput, stashes] = await Promise.all([
     git(folder, 'config', 'user.email'),
     git(folder, '-c', 'core.quotepath=off', 'status', '--porcelain=v2', '--branch'),
     git(folder, 'stash', 'list', '--format=%gs'),
   ]);
   const name = path.basename(folder);
-  if (status === null) return { folder, name, isUnreadable: true };
-  const { hasUpstream, ahead, ...rest } = parseStatus(status);
-  const author = email?.trim();
-  const log = author && await git(
-    folder, 'log', '--branches', 'HEAD', '--no-merges', '--fixed-strings', `--author=<${author}>`,
-    `--since=${LOOK_BACK_DAYS} days ago`, `--format=%H${FIELD}%at${FIELD}%s`,
-  );
+  if (statusOutput === null) return { folder, name, isUnreadable: true };
+  const status = parseStatus(statusOutput);
+  const log = email?.trim() ? yourRecentLog(email.trim()) : null;
+  const [commits, unpushed, ...diffs] = await Promise.all([
+    log && git(folder, ...log, `--format=%H${FIELD}%at${FIELD}%s`),
+    findUnpushed(folder, status),
+    log && git(folder, '-c', 'core.quotepath=off', ...log, '--format=', ...PLAIN_DIFF),
+    git(folder, '-c', 'core.quotepath=off', 'diff', 'HEAD', ...PLAIN_DIFF),
+  ]);
   return {
     folder,
     name,
-    commits: parseCommits(log || ''),
+    branch: status.branch,
+    files: status.files,
+    commits: parseCommits(commits || ''),
     stashes: (stashes || '').split('\n').filter(Boolean).length,
-    ...rest,
-    ahead: hasUpstream ? ahead : await countNeverPushed(folder),
+    ...unpushed,
+    promises: await findPromises(folder, diffs.map((diff) => diff || ''), status.newFiles),
   };
 }
 

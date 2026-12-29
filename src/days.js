@@ -27,4 +27,11 @@ function describeDay(then, now, dayStartsAt) {
   return `on ${from.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`;
 }
 
-module.exports = { startOfDay, dayKey, describeDay };
+/** True from `hour` until the day ends, which can be after midnight. */
+function isPastHour(hour, now, dayStartsAt) {
+  const from = startOfDay(now, dayStartsAt);
+  from.setHours(hour);
+  return now >= from;
+}
+
+module.exports = { startOfDay, dayKey, describeDay, isPastHour };

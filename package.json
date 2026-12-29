@@ -2,7 +2,7 @@
   "name": "kal",
   "displayName": "Kal",
   "description": "Opens your day where you left it: yesterday's commits, unfinished work, and the note you wrote to yourself.",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "publisher": "dhritidipta",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/Dhritidipta/kal.git" },
@@ -24,7 +24,8 @@
     "commands": [
       { "command": "kal.open", "title": "Open the Morning Page", "category": "Kal" },
       { "command": "kal.note", "title": "Leave a Note for Tomorrow", "category": "Kal" },
-      { "command": "kal.standup", "title": "Copy Standup", "category": "Kal" }
+      { "command": "kal.standup", "title": "Copy Standup", "category": "Kal" },
+      { "command": "kal.week", "title": "Copy the Last Seven Days", "category": "Kal" }
     ],
     "configuration": {
       "title": "Kal",
@@ -47,6 +48,13 @@
           "minimum": 0,
           "maximum": 11,
           "description": "The hour a new day begins. Commits made before it count for the day before, for those who work past midnight."
+        },
+        "kal.remindAt": {
+          "type": ["integer", "null"],
+          "default": null,
+          "minimum": 0,
+          "maximum": 23,
+          "markdownDescription": "The hour after which Kal asks once for a note for tomorrow, such as `18`. It does not ask if you have written one. Leave it empty to never be asked."
         }
       }
     }

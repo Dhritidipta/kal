@@ -2,35 +2,33 @@
 // Runs inside the morning page. It only passes clicks and typing to the extension.
 const vscode = acquireVsCodeApi();
 const send = (type, value) => vscode.postMessage({ type, value });
-const on = (id, event, handler) => document.getElementById(id)?.addEventListener(event, handler);
+
+const box = document.getElementById('note');
+const saved = document.getElementById('saved');
+const SAVE_DELAY_MS = 400;
 
 let saving;
-let lastSent = document.getElementById('note').value;
+let lastSent = box.value;
 
-function saveNote(value) {
+function saveNotes() {
   clearTimeout(saving);
-  // An untouched box must not wipe a note that is shown further up.
-  if (value === lastSent) return;
-  lastSent = value;
-  send('note', value);
+  if (box.value === lastSent) return;
+  lastSent = box.value;
+  send('notes', box.value);
 }
 
-on('note', 'input', (event) => {
+box.addEventListener('input', () => {
   clearTimeout(saving);
-  const { value } = event.target;
-  document.getElementById('saved').textContent = '';
-  saving = setTimeout(() => saveNote(value), 400);
+  saved.textContent = '';
+  saving = setTimeout(saveNotes, SAVE_DELAY_MS);
 });
 // Closing the page must not lose the last words.
-on('note', 'blur', (event) => saveNote(event.target.value));
-on('done', 'click', () => send('done'));
-on('place', 'click', () => send('place'));
-on('copy', 'click', () => send('copy'));
-on('folders', 'click', () => send('folders'));
-for (const button of document.querySelectorAll('[data-open]')) {
-  button.addEventListener('click', () => send('open', button.dataset.open));
+box.addEventListener('blur', saveNotes);
+
+for (const button of document.querySelectorAll('[data-action]')) {
+  button.addEventListener('click', () => send(button.dataset.action, JSON.parse(button.dataset.value ?? 'null')));
 }
 
 window.addEventListener('message', ({ data }) => {
-  if (data.type === 'saved') document.getElementById('saved').textContent = data.text;
+  if (data.type === 'saved') saved.textContent = data.text;
 });
