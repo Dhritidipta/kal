@@ -5,6 +5,11 @@ the two: it opens your day where you left it, and passes notes to the next one.
 
 ![The morning page, with a note, yesterday's commits and unfinished work](docs/morning.jpg)
 
+## What it is for
+
+The first ten minutes of a working day go on remembering the last one. Kal collects
+that for you from Git, and gives you something to say in the standup.
+
 ## What you get
 
 The first time you start or return to VS Code each day, a page shows:
@@ -25,11 +30,12 @@ The first time you start or return to VS Code each day, a page shows:
 
 ## Install
 
-In VS Code, open the Extensions view, choose **Install from VSIX…** in its `…`
-menu, and pick `kal-1.1.0.vsix`. Or run:
+Download `kal.vsix` from the [latest release](https://github.com/Dhritidipta/kal/releases/latest). In VS Code,
+open the Extensions view, choose **Install from VSIX…** in its `…` menu, and pick the
+file. Or run:
 
 ```
-code --install-extension kal-1.1.0.vsix
+code --install-extension kal.vsix
 ```
 
 Then add the folder where you keep your projects to the setting **Kal: Folders**.
@@ -46,6 +52,17 @@ Everything stays on your computer. Kal runs `git` to read your repositories,
 never changes them, and makes no network requests. Notes are kept in VS Code's
 own storage. It does not run in folders you have marked as untrusted.
 
+## How it works
+
+| Part | Does |
+|---|---|
+| `src/git.js` | Finds repositories and asks `git` about each: your commits, changed files, stashes |
+| `src/briefing.js` | Sorts that into the last working day, today, and what is open |
+| `src/days.js` | Decides which day a moment belongs to |
+| `src/journal.js` | Remembers the note, the cursor and the last morning it opened |
+| `src/page.js`, `media/` | The morning page. Text from repositories is escaped, and only Kal's own script may run |
+| `src/extension.js` | Connects all of this to VS Code |
+
 ## Limits
 
 - It shows commits whose author is the `user.email` set for each repository.
@@ -58,12 +75,17 @@ Needs Node 22 or later and Git. The extension is plain JavaScript with no
 runtime dependencies and no build step.
 
 ```
-npm install
 npm test
-npm run package    # makes kal-1.1.0.vsix
+npm run package    # makes kal-<version>.vsix
 ```
 
 Press F5 in VS Code to try a change in a second window.
+
+## Releases
+
+Every push to `main` runs the tests. To release, raise the version in
+`package.json` in your change. When that reaches `main`, GitHub makes the release with
+its notes and download. A version that is already out is never replaced.
 
 ## Licence
 
