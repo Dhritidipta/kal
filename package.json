@@ -2,9 +2,10 @@
   "name": "kal",
   "displayName": "Kal",
   "description": "Opens your day where you left it: yesterday's commits, unfinished work, and the note you wrote to yourself.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "dhritidipta",
   "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/Dhritidipta/kal.git" },
   "private": true,
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Other"],
@@ -52,9 +53,6 @@
   },
   "scripts": {
     "test": "node --test",
-    "package": "vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links"
-  },
-  "devDependencies": {
-    "@vscode/vsce": "^3.0.0"
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
   }
 }

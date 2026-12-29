@@ -7,13 +7,17 @@ const TIMEOUT_MS = 10_000;
 const LOOK_BACK_DAYS = 14;
 const FIELD = '\x1f';
 
+// A repository's own settings can name programs for git to start. These two would run while only looking.
+const NO_PROGRAMS = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false'];
+
 /** Runs git and returns its output, or null if it failed for any reason. */
 function git(folder, ...args) {
   // optional locks would let a background look at a repository get in the way of a real git command.
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
-  const options = { cwd: folder, timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env };
+  // Windows looks for git.exe in the working directory first, so that must never be the repository.
+  const options = { cwd: os.homedir(), timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env };
   return new Promise((resolve) => {
-    execFile('git', args, options, (error, output) => resolve(error ? null : output));
+    execFile('git', ['-C', folder, ...NO_PROGRAMS, ...args], options, (error, output) => resolve(error ? null : output));
   });
 }
 

@@ -174,3 +174,17 @@ test('the page names repositories that git refused to read', () => {
   });
   assert.match(html, /could not read a&lt;b\./);
 });
+
+test('looking at a repository never starts a program named in its settings', async () => {
+  const folder = path.join(root, 'booby trap');
+  const proof = path.join(root, 'it-ran');
+  fs.mkdirSync(folder);
+  run(folder, 'init', '-q');
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'a');
+  run(folder, 'add', '-A');
+  run(folder, 'config', 'core.fsmonitor', `touch "${proof.replaceAll('\\', '/')}"; false`);
+  run(folder, 'update-index', '--fsmonitor');
+  fs.rmSync(proof, { force: true });
+  assert.equal((await inspect(folder)).isUnreadable, undefined);
+  assert.equal(fs.existsSync(proof), false);
+});
