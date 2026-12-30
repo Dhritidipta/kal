@@ -1,7 +1,8 @@
 const { dayKey } = require('./days');
+const { HISTORY_DAYS } = require('./history');
 
 const KEY = 'kal.journal';
-const KEEP_DONE_MS = 14 * 24 * 60 * 60 * 1000;
+const KEEP_DONE_MS = HISTORY_DAYS * 24 * 60 * 60 * 1000;
 const EMPTY = { notes: [], done: [], place: null, openedOn: '', remindedOn: '' };
 
 const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean);

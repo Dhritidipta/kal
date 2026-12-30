@@ -1,28 +1,5 @@
-const { dayKey, describeDay, startOfDay } = require('./days');
-
-const DAYS_IN_WEEK = 7;
-
-/** Two folders can share one history, as Git worktrees do. Each commit then counts for the first. */
-function withoutRepeats(repositories) {
-  const seen = new Set();
-  return repositories.map((repository) => ({
-    ...repository,
-    commits: repository.commits.filter(({ hash }) => !seen.has(hash) && seen.add(hash)),
-  }));
-}
-
-/** The commits and finished notes that pass `test`, oldest first. Repositories without any are left out. */
-function workWhere(test, repositories, done) {
-  const pick = (items) => items.filter(({ time }) => test(time)).sort((a, b) => a.time - b.time);
-  return {
-    repositories: repositories
-      .map(({ name, folder, commits }) => ({ name, folder, commits: pick(commits) }))
-      .filter(({ commits }) => commits.length),
-    done: pick(done),
-  };
-}
-
-const isEmpty = ({ repositories, done }) => !repositories.length && !done.length;
+const { MORNING_DAYS, dayKey, describeDay, startOfDay } = require('./days');
+const { plural, withoutRepeats, workLines, workWhere } = require('./work');
 
 /** Every moment something was committed or ticked off. */
 const momentsOf = (repositories, done) => [...repositories.flatMap(({ commits }) => commits), ...done].map(({ time }) => time);
@@ -31,9 +8,13 @@ const momentsOf = (repositories, done) => [...repositories.flatMap(({ commits })
  * Sorts what git and the journal know into the shape of a morning: the last day
  * you worked, today so far, and what is still open.
  */
-function buildBriefing(allRepositories, done, now, dayStartsAt) {
+function buildBriefing(allRepositories, allDone, now, dayStartsAt) {
   const repositories = withoutRepeats(allRepositories);
   const today = startOfDay(now, dayStartsAt);
+  const earliest = new Date(today);
+  earliest.setDate(earliest.getDate() - MORNING_DAYS);
+  // Finished notes are kept for longer than commits are read, and must not make an old day look like the last one.
+  const done = allDone.filter(({ time }) => time >= earliest);
   const lastTime = momentsOf(repositories, done)
     .filter((time) => time < today)
     .reduce((latest, time) => (latest && latest > time ? latest : time), null);
@@ -50,23 +31,6 @@ function buildBriefing(allRepositories, done, now, dayStartsAt) {
   };
 }
 
-/** The last seven days with work in them, newest first. */
-function buildWeek(allRepositories, done, now, dayStartsAt) {
-  const repositories = withoutRepeats(allRepositories);
-  const days = [];
-  for (let back = 0; back < DAYS_IN_WEEK; back += 1) {
-    const start = startOfDay(now, dayStartsAt);
-    start.setDate(start.getDate() - back);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    const work = workWhere((time) => time >= start && time < end, repositories, done);
-    if (!isEmpty(work)) days.push({ start, ...work });
-  }
-  return days;
-}
-
-const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-
 /** "3 changed files, 1 commit to push" */
 function describeOpen({ files, ahead, branches, stashes }) {
   return [
@@ -79,14 +43,6 @@ function describeOpen({ files, ahead, branches, stashes }) {
 
 const capitalise = (text) => text[0].toUpperCase() + text.slice(1);
 
-/** One line for each commit and each finished note, to paste into a chat. */
-function workLines({ repositories, done }) {
-  return [
-    ...repositories.flatMap(({ name, commits }) => commits.map(({ subject }) => `- ${name}: ${subject}`)),
-    ...done.map(({ text }) => `- ${text}`),
-  ];
-}
-
 /** What you did and what you will do. Without notes to go by, unfinished work stands in for the plan. */
 function standupText(briefing, notes) {
   const { last, today, open } = briefing;
@@ -97,10 +53,4 @@ function standupText(briefing, notes) {
   return [...done, 'Today', ...plan].join('\n');
 }
 
-/** The week from its first day to its last, the way a weekly report is read. */
-function weekText(week) {
-  const heading = ({ start }) => start.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  return week.toReversed().map((day) => [heading(day), ...workLines(day)].join('\n')).join('\n\n');
-}
-
-module.exports = { buildBriefing, buildWeek, describeOpen, isEmpty, plural, standupText, weekText };
+module.exports = { buildBriefing, describeOpen, standupText };

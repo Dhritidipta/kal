@@ -4,9 +4,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { after, before, test } = require('node:test');
-const { buildBriefing, buildWeek, describeOpen, standupText, weekText } = require('../src/briefing');
+const { buildBriefing, describeOpen, standupText } = require('../src/briefing');
 const { dayKey, describeDay, isPastHour, startOfDay } = require('../src/days');
-const { findRepositories, inspect, parseStatus } = require('../src/git');
+const { findRepositories, inspect, parseStatus, readHistory } = require('../src/git');
+const { buildDays, buildWeek, periodsOf, reportText, weekText } = require('../src/history');
 const { Journal } = require('../src/journal');
 const { renderPage } = require('../src/page');
 const { promiseIn, promisesInDiff } = require('../src/promises');
@@ -95,10 +96,49 @@ test('finished notes count as work, also on a day without commits', () => {
   assert.match(page({ briefing }), /From your notes[\s\S]*review the design/);
 });
 
+test('a note finished long ago does not pass for the last working day', () => {
+  assert.equal(brief([], [{ time: at(1, 12).getTime(), text: 'old' }]).last, null);
+});
+
 test('the week goes from its first day to its last, without empty days', () => {
   const week = buildWeek([repository('api', [[at(29, 8), 'new'], [at(26, 1), 'late'], [at(22, 12), 'too old']])],
     [{ time: at(25, 12).getTime(), text: 'demo' }], NOW, 4);
   assert.equal(weekText(week), 'Friday 25 December\n- api: late\n- demo\n\nTuesday 29 December\n- api: new');
+});
+
+test('looking back offers stretches of time, then each day with work', () => {
+  const days = buildDays([
+    repository('api', [[at(29, 8), 'new'], [at(3, 10, 5), 'fix'], [at(3, 18, 40), 'more'], [new Date(2026, 10, 30, 12), 'before']]),
+    repository('web', [[at(3, 12), 'page']]),
+  ], [{ time: at(3, 19).getTime(), text: 'demo' }], NOW, 4, 92);
+  const periods = periodsOf(days, NOW, 4);
+  assert.deepEqual(periods.map(({ title, detail }) => [title, detail]), [
+    ['The last seven days', '1 day with work'],
+    ['December 2026', '2 days with work'],
+    ['November 2026', '1 day with work'],
+    ['Tuesday 29 December', '1 commit in api, at 08:00'],
+    ['Thursday 3 December', '3 commits in api and web, 1 note, 10:05 to 19:00'],
+    ['Monday 30 November', '1 commit in api, at 12:00'],
+  ]);
+  assert.equal(reportText(periods[4]), `# Thursday 3 December
+
+3 commits in api and web, 1 note, 10:05 to 19:00
+
+**api**
+
+- 10:05 fix
+- 18:40 more
+
+**web**
+
+- 12:00 page
+
+**From your notes**
+
+- 19:00 demo
+`);
+  assert.match(reportText(periods[1]), /^# December 2026\n\n## Thursday 3 December\n[^]*\n## Tuesday 29 December\n/);
+  assert.match(reportText(periods[2]), /^# November 2026\n\n## Monday 30 November\n/, 'a month with a single day still says which');
 });
 
 test('an evening lasts until the day ends, not until midnight', () => {
@@ -156,12 +196,12 @@ test('writing for tomorrow keeps the notes that are not done yet', async () => {
   });
 });
 
-test('a finished note moves to the work done, and is forgotten after two weeks', async () => {
+test('a finished note moves to the work done, and is forgotten after three months', async () => {
   const journal = newJournal({ notes: [{ day: '2026-12-01', text: 'a' }, { day: '2026-12-01', text: 'b' }] });
   await journal.finish({ day: '2026-12-01', text: 'b' }, at(2, 9));
   assert.deepEqual(journal.read().done, [{ time: at(2, 9).getTime(), text: 'b' }]);
   await journal.finish({ day: '2026-12-01', text: 'never written' }, at(2, 9));
-  await journal.finish({ day: '2026-12-01', text: 'a' }, at(29, 9));
+  await journal.finish({ day: '2026-12-01', text: 'a' }, new Date(2027, 2, 29, 9));
   assert.deepEqual([journal.read().notes, journal.read().done.map(({ text }) => text)], [[], ['a']]);
 });
 
@@ -223,6 +263,7 @@ test('a real repository is read: only your commits, stashes and new files', asyn
   assert.deepEqual(commits.map((commit) => commit.subject), ['mine']);
   assert.ok(Math.abs(commits[0].time - Date.now()) < 60_000);
   assert.deepEqual([stashes, files, branch], [1, ['नया.txt'], 'main']);
+  assert.deepEqual((await readHistory(path.join(root, 'one'), 92)).commits, commits);
 });
 
 test('a repository without commits, and a folder without a repository, do no harm', async () => {

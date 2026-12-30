@@ -26,12 +26,18 @@ The first time you start or return to VS Code each day, a page shows:
 **Copy standup** turns it into text you can paste into a chat. **Copy the last seven
 days** does the same for a weekly report.
 
+**Look back at an earlier day** is for timesheets, and for "when did we change that?".
+Choose any day of the last three months, the last seven days, or a whole month. Type to
+search by date or project. What you did opens as Markdown, with the time of the first and
+last thing you finished each day.
+
 | Command | Does |
 |---|---|
 | Kal: Open the Morning Page | Shows the page at any time. The coffee cup in the status bar does the same. |
 | Kal: Leave a Note for Tomorrow | Adds a note without opening the page |
 | Kal: Copy Standup | Copies the standup text |
 | Kal: Copy the Last Seven Days | Copies what you did, day by day |
+| Kal: Look Back at an Earlier Day | Opens what you did on a day, in a week or in a month |
 
 ## Install
 
@@ -64,7 +70,9 @@ own storage. It does not run in folders you have marked as untrusted.
 |---|---|
 | `src/git.js` | Finds repositories and asks `git` about each: your commits, changed files, branches, stashes |
 | `src/promises.js` | Finds the `TODO`s you added lately, and where they are now |
-| `src/briefing.js` | Sorts that into the last working day, today, and what is open, and writes the texts to copy |
+| `src/work.js` | What counts as work, and how a list of it is written |
+| `src/briefing.js` | Sorts it into the last working day, today, and what is open, and writes the standup |
+| `src/history.js` | Sorts it into earlier days, weeks and months, and writes the reports |
 | `src/days.js` | Decides which day a moment belongs to |
 | `src/journal.js` | Remembers your notes, the cursor and the last morning it opened |
 | `src/page.js`, `media/` | The morning page. Text from repositories is escaped, and only Kal's own script may run |
@@ -74,7 +82,7 @@ own storage. It does not run in folders you have marked as untrusted.
 ## Limits
 
 - It shows commits whose author is the `user.email` set for each repository.
-- It looks back two weeks, at local branches only.
+- The morning page looks back two weeks, at local branches only.
 - A branch counts as forgotten when it has commits that are on no remote branch. If its
   own remote branch was deleted, Kal takes it as merged.
 - When you give it a folder of projects, it looks one level down.

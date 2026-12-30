@@ -1,5 +1,6 @@
 const { describeDay } = require('./days');
-const { describeOpen, isEmpty, plural } = require('./briefing');
+const { describeOpen } = require('./briefing');
+const { isEmpty, plural } = require('./work');
 
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escape = (text) => String(text).replace(/[&<>"']/g, (character) => ESCAPES[character]);
@@ -110,7 +111,7 @@ ${place ? `<section><h2>Your cursor was last here</h2><p>${button('place', null,
   <textarea id="note" rows="3" placeholder="What should you pick up first? One thing per line.">${escape(notes.forTomorrow.join('\n'))}</textarea>
   <p class="saved" id="saved" role="status"></p>
 </section>
-<footer>${button('week', null, 'Copy the last seven days')} ${button('folders', null, 'Choose which folders Kal looks in')}</footer>
+<footer>${button('lookBack', null, 'Look back at an earlier day')} ${button('week', null, 'Copy the last seven days')} ${button('folders', null, 'Choose which folders Kal looks in')}</footer>
 <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;

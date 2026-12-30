@@ -1,10 +1,11 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const vscode = require('vscode');
-const { buildBriefing, buildWeek, standupText, weekText } = require('./briefing');
+const { buildBriefing, standupText } = require('./briefing');
 const { followCursor, openAt } = require('./cursor');
 const { isPastHour } = require('./days');
-const { findRepositories, inspect } = require('./git');
+const { findRepositories, inspect, readHistory } = require('./git');
+const { HISTORY_DAYS, buildDays, buildWeek, periodsOf, reportText, weekText } = require('./history');
 const { Journal } = require('./journal');
 const { renderPage } = require('./page');
 
@@ -48,6 +49,23 @@ async function copyWeek(journal) {
   }
   await vscode.env.clipboard.writeText(weekText(week));
   vscode.window.showInformationMessage('The last seven days are copied. Paste them anywhere.');
+}
+
+/** Lets you choose a day, or a longer stretch, and opens what you did then as a text of its own. */
+async function lookBack(journal) {
+  const choices = (async () => {
+    const now = new Date();
+    const folders = await findRepositories(foldersToSearch());
+    const repositories = await Promise.all(folders.map((folder) => readHistory(folder, HISTORY_DAYS)));
+    const days = buildDays(repositories, journal.read().done, now, dayStartsAt(), HISTORY_DAYS);
+    return periodsOf(days, now, dayStartsAt()).map((period) => ({ label: period.title, description: period.detail, period }));
+  })();
+  const chosen = await vscode.window.showQuickPick(choices, {
+    title: 'Look Back', placeHolder: 'Choose a day, or type a date, a project or a month', matchOnDescription: true,
+  });
+  if (!chosen) return;
+  const document = await vscode.workspace.openTextDocument({ language: 'markdown', content: reportText(chosen.period) });
+  await vscode.window.showTextDocument(document);
 }
 
 async function askForNote(journal) {
@@ -121,6 +139,8 @@ class MorningPage {
       await copyStandup(journal);
     } else if (type === 'week') {
       await copyWeek(journal);
+    } else if (type === 'lookBack') {
+      await lookBack(journal);
     } else if (type === 'folders') {
       await vscode.commands.executeCommand('workbench.action.openSettings', 'kal.folders');
     } else if (type === 'open') {
@@ -175,6 +195,7 @@ async function activate(context) {
     vscode.commands.registerCommand('kal.note', () => askForNote(journal)),
     vscode.commands.registerCommand('kal.standup', () => copyStandup(journal)),
     vscode.commands.registerCommand('kal.week', () => copyWeek(journal)),
+    vscode.commands.registerCommand('kal.lookBack', () => lookBack(journal)),
     vscode.window.onDidChangeWindowState(greetOnReturn),
     followCursor(journal),
     { dispose: () => clearInterval(clock) },

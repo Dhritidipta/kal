@@ -25,7 +25,8 @@
       { "command": "kal.open", "title": "Open the Morning Page", "category": "Kal" },
       { "command": "kal.note", "title": "Leave a Note for Tomorrow", "category": "Kal" },
       { "command": "kal.standup", "title": "Copy Standup", "category": "Kal" },
-      { "command": "kal.week", "title": "Copy the Last Seven Days", "category": "Kal" }
+      { "command": "kal.week", "title": "Copy the Last Seven Days", "category": "Kal" },
+      { "command": "kal.lookBack", "title": "Look Back at an Earlier Day", "category": "Kal" }
     ],
     "configuration": {
       "title": "Kal",

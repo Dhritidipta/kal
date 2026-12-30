@@ -2,12 +2,13 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { MORNING_DAYS } = require('./days');
 const { GIT_PATTERN, findPromises } = require('./promises');
 
 const TIMEOUT_MS = 10_000;
-const LOOK_BACK_DAYS = 14;
 const MAX_BRANCHES = 20;
 const FIELD = '\x1f';
+const COMMIT_FORMAT = `--format=%H${FIELD}%at${FIELD}%s`;
 
 // A repository's own settings can name programs for git to start. These two would run while only looking.
 const NO_PROGRAMS = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false'];
@@ -110,10 +111,17 @@ async function findUnpushed(folder, { branch, ahead, hasUpstream }) {
   };
 }
 
-/** What only you did lately, in every local branch. */
-const yourRecentLog = (author) => [
-  'log', '--branches', 'HEAD', '--no-merges', '--fixed-strings', `--author=<${author}>`, `--since=${LOOK_BACK_DAYS} days ago`,
+/** What only you did in the last days, in every local branch. */
+const yourLog = (author, days) => [
+  'log', '--branches', 'HEAD', '--no-merges', '--fixed-strings', `--author=<${author}>`, `--since=${days} days ago`,
 ];
+
+/** Only your commits, but from further back than a morning needs. */
+async function readHistory(folder, days) {
+  const email = await git(folder, 'config', 'user.email');
+  const output = email?.trim() && await git(folder, ...yourLog(email.trim(), days), COMMIT_FORMAT);
+  return { folder, name: path.basename(folder), commits: parseCommits(output || '') };
+}
 
 /** Your recent commits in one repository and whatever is unfinished in it. `isUnreadable` if git refuses. */
 async function inspect(folder) {
@@ -125,9 +133,9 @@ async function inspect(folder) {
   const name = path.basename(folder);
   if (statusOutput === null) return { folder, name, isUnreadable: true };
   const status = parseStatus(statusOutput);
-  const log = email?.trim() ? yourRecentLog(email.trim()) : null;
+  const log = email?.trim() ? yourLog(email.trim(), MORNING_DAYS) : null;
   const [commits, unpushed, ...diffs] = await Promise.all([
-    log && git(folder, ...log, `--format=%H${FIELD}%at${FIELD}%s`),
+    log && git(folder, ...log, COMMIT_FORMAT),
     findUnpushed(folder, status),
     log && git(folder, '-c', 'core.quotepath=off', ...log, '--format=', ...PLAIN_DIFF),
     git(folder, '-c', 'core.quotepath=off', 'diff', 'HEAD', ...PLAIN_DIFF),
@@ -144,4 +152,4 @@ async function inspect(folder) {
   };
 }
 
-module.exports = { findRepositories, inspect, parseStatus };
+module.exports = { findRepositories, inspect, parseStatus, readHistory };
