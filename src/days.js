@@ -1,6 +1,9 @@
 // A "day" here is a working day in the sense people mean it: it starts at a
 // chosen hour, so a commit at 1 am still belongs to the evening before.
 
+/** As far as the morning page looks back. Further away there is no "last working day" to speak of. */
+const MORNING_DAYS = 14;
+
 /** The moment the day containing `now` began. */
 function startOfDay(now, dayStartsAt) {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), dayStartsAt);
@@ -27,4 +30,11 @@ function describeDay(then, now, dayStartsAt) {
   return `on ${from.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`;
 }
 
-module.exports = { startOfDay, dayKey, describeDay };
+/** True from `hour` until the day ends, which can be after midnight. */
+function isPastHour(hour, now, dayStartsAt) {
+  const from = startOfDay(now, dayStartsAt);
+  from.setHours(hour);
+  return now >= from;
+}
+
+module.exports = { MORNING_DAYS, startOfDay, dayKey, describeDay, isPastHour };

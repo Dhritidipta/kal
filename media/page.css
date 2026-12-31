@@ -38,4 +38,6 @@ textarea {
 }
 textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .saved { min-height: 1.5rem; color: var(--vscode-descriptionForeground); }
-footer { margin-top: 1.5rem; }
+footer { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin-top: 1.5rem; }
+.note p:not(:first-of-type) { margin-top: 1rem; }
+.promises li { padding: 0.25rem 0; }

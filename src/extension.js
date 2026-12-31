@@ -1,14 +1,15 @@
 const crypto = require('node:crypto');
+const path = require('node:path');
 const vscode = require('vscode');
 const { buildBriefing, standupText } = require('./briefing');
-const { describeDay } = require('./days');
-const { findRepositories, inspect } = require('./git');
+const { followCursor, openAt } = require('./cursor');
+const { isPastHour } = require('./days');
+const { findRepositories, inspect, readHistory } = require('./git');
+const { HISTORY_DAYS, buildDays, buildWeek, periodsOf, reportText, weekText } = require('./history');
 const { Journal } = require('./journal');
 const { renderPage } = require('./page');
 
-const PLACE_DELAY_MS = 2000;
-
-let panel = null;
+const CLOCK_MS = 5 * 60 * 1000;
 
 const settings = () => vscode.workspace.getConfiguration('kal');
 const dayStartsAt = () => settings().get('dayStartsAt');
@@ -18,155 +19,187 @@ function foldersToSearch() {
   return [...open, ...settings().get('folders')];
 }
 
-async function gather(now) {
+/** Every repository Kal can find, apart from the names of those git refused to read. */
+async function lookAtRepositories() {
   const folders = await findRepositories(foldersToSearch());
   const inspected = await Promise.all(folders.map(inspect));
-  const repositories = inspected.filter(({ isUnreadable }) => !isUnreadable);
-  const unreadable = inspected.filter(({ isUnreadable }) => isUnreadable).map(({ name }) => name);
-  return { repositories, unreadable, briefing: buildBriefing(repositories, now, dayStartsAt()) };
-}
-
-/** Notes older than today are what you told yourself; one written today is still being written. */
-function noteAge(journal, now) {
-  const [year, month, day] = journal.noteDay.split('-').map(Number);
-  return describeDay(new Date(year, month - 1, day, 12), now, dayStartsAt());
-}
-
-async function refresh(context, journal) {
-  const now = new Date();
-  const { repositories, unreadable, briefing } = await gather(now);
-  if (!panel) return;
-  const saved = journal.read();
-  const asset = (name) => panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', name));
-  panel.webview.html = renderPage({
-    briefing,
-    journal: saved,
-    noteAge: saved.note ? noteAge(saved, now) : '',
-    place: saved.place,
-    now,
-    nonce: crypto.randomBytes(16).toString('hex'),
-    hasRepositories: repositories.length > 0,
-    unreadable,
-    script: asset('page.js'),
-    style: asset('page.css'),
-    cspSource: panel.webview.cspSource,
-  });
-}
-
-async function openPage(context, journal) {
-  if (panel) {
-    panel.reveal();
-    await refresh(context, journal);
-    return;
-  }
-  panel = vscode.window.createWebviewPanel('kal', 'Kal', vscode.ViewColumn.Active, {
-    enableScripts: true,
-    retainContextWhenHidden: true,
-    localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')],
-  });
-  panel.onDidDispose(() => { panel = null; });
-  panel.webview.onDidReceiveMessage((message) => receive(message, context, journal));
-  await refresh(context, journal);
-}
-
-async function receive({ type, value }, context, journal) {
-  if (type === 'note') {
-    const note = String(value).trim();
-    if (note === journal.read().note) return;
-    await journal.writeNote(note, new Date(), dayStartsAt());
-    panel?.webview.postMessage({ type: 'saved', text: note ? 'Saved. You will see it next time.' : '' });
-  } else if (type === 'done') {
-    // A new note may have just replaced the one that was shown, and that one must stay.
-    const now = new Date();
-    if (noteAge(journal.read(), now) !== 'today') await journal.writeNote('', now, dayStartsAt());
-    await refresh(context, journal);
-  } else if (type === 'place') {
-    await returnToPlace(journal);
-  } else if (type === 'copy') {
-    await copyStandup(journal);
-  } else if (type === 'folders') {
-    await vscode.commands.executeCommand('workbench.action.openSettings', 'kal.folders');
-  } else if (type === 'open') {
-    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(value), { forceNewWindow: true });
-  }
-}
-
-async function returnToPlace(journal) {
-  const { place } = journal.read();
-  if (!place) return;
-  try {
-    const position = new vscode.Position(place.line, 0);
-    await vscode.window.showTextDocument(vscode.Uri.parse(place.uri), { selection: new vscode.Range(position, position) });
-  } catch {
-    vscode.window.showWarningMessage(`Kal could not open ${place.label}. It may have been moved or deleted.`);
-  }
+  return {
+    repositories: inspected.filter(({ isUnreadable }) => !isUnreadable),
+    unreadable: inspected.filter(({ isUnreadable }) => isUnreadable).map(({ name }) => name),
+  };
 }
 
 async function copyStandup(journal) {
-  const { briefing } = await gather(new Date());
-  await vscode.env.clipboard.writeText(standupText(briefing, journal.read().note));
+  const now = new Date();
+  const { repositories } = await lookAtRepositories();
+  const { arrived, forTomorrow } = journal.notes(now, dayStartsAt());
+  const briefing = buildBriefing(repositories, journal.read().done, now, dayStartsAt());
+  // In the morning the notes that arrived are today's plan. When they are all done, what comes next is.
+  const plan = arrived.length ? arrived.map(({ text }) => text) : forTomorrow;
+  await vscode.env.clipboard.writeText(standupText(briefing, plan));
   vscode.window.showInformationMessage('Standup copied. Paste it anywhere.');
 }
 
-async function askForNote(journal) {
-  const note = await vscode.window.showInputBox({
-    title: 'For tomorrow',
-    prompt: 'What should you pick up first?',
-    value: journal.read().note,
+async function copyWeek(journal) {
+  const { repositories } = await lookAtRepositories();
+  const week = buildWeek(repositories, journal.read().done, new Date(), dayStartsAt());
+  if (!week.length) {
+    vscode.window.showInformationMessage('Kal found no work of yours in the last seven days.');
+    return;
+  }
+  await vscode.env.clipboard.writeText(weekText(week));
+  vscode.window.showInformationMessage('The last seven days are copied. Paste them anywhere.');
+}
+
+/** Lets you choose a day, or a longer stretch, and opens what you did then as a text of its own. */
+async function lookBack(journal) {
+  const choices = (async () => {
+    const now = new Date();
+    const folders = await findRepositories(foldersToSearch());
+    const repositories = await Promise.all(folders.map((folder) => readHistory(folder, HISTORY_DAYS)));
+    const days = buildDays(repositories, journal.read().done, now, dayStartsAt(), HISTORY_DAYS);
+    return periodsOf(days, now, dayStartsAt()).map((period) => ({ label: period.title, description: period.detail, period }));
+  })();
+  const chosen = await vscode.window.showQuickPick(choices, {
+    title: 'Look Back', placeHolder: 'Choose a day, or type a date, a project or a month', matchOnDescription: true,
   });
-  if (note === undefined) return;
-  await journal.writeNote(note.trim(), new Date(), dayStartsAt());
-  if (note.trim()) vscode.window.showInformationMessage('Noted. You will see it tomorrow.');
+  if (!chosen) return;
+  const document = await vscode.workspace.openTextDocument({ language: 'markdown', content: reportText(chosen.period) });
+  await vscode.window.showTextDocument(document);
 }
 
-/** Remembers the last line you were on, once the cursor has rested there a moment. */
-function followCursor(context, journal) {
-  let timer;
-  const remember = (editor) => {
-    clearTimeout(timer);
-    if (editor?.document.uri.scheme !== 'file') return;
-    // Commit messages are written in files too, but nobody wants to go back to one.
-    if (/[\\/]\.git[\\/]/.test(editor.document.uri.fsPath)) return;
-    timer = setTimeout(() => {
-      if (editor.document.isClosed) return;
-      const { line } = editor.selection.active;
-      journal.update({
-        place: {
-          uri: editor.document.uri.toString(),
-          label: vscode.workspace.asRelativePath(editor.document.uri, true),
-          line,
-          text: line < editor.document.lineCount ? editor.document.lineAt(line).text.trim().slice(0, 200) : '',
-        },
-      });
-    }, PLACE_DELAY_MS);
-  };
-  context.subscriptions.push(
-    vscode.window.onDidChangeTextEditorSelection(({ textEditor }) => remember(textEditor)),
-    { dispose: () => clearTimeout(timer) },
-  );
+async function askForNote(journal) {
+  const note = await vscode.window.showInputBox({ title: 'For tomorrow', prompt: 'What should you pick up first?' });
+  if (!note?.trim()) return;
+  await journal.addForTomorrow(note, new Date(), dayStartsAt());
+  vscode.window.showInformationMessage('Noted. You will see it tomorrow.');
 }
 
-async function activate(context) {
-  const journal = new Journal(context.globalState);
+/** The morning page. There is at most one, and it lives until it is closed. */
+class MorningPage {
+  constructor(context, journal) {
+    this.context = context;
+    this.journal = journal;
+    this.panel = null;
+  }
+
+  async open() {
+    if (this.panel) this.panel.reveal();
+    else this.createPanel();
+    await this.refresh();
+  }
+
+  createPanel() {
+    this.panel = vscode.window.createWebviewPanel('kal', 'Kal', vscode.ViewColumn.Active, {
+      enableScripts: true,
+      retainContextWhenHidden: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'media')],
+    });
+    this.panel.onDidDispose(() => { this.panel = null; });
+    this.panel.webview.onDidReceiveMessage((message) => this.receive(message));
+  }
+
+  async refresh() {
+    const { repositories, unreadable } = await lookAtRepositories();
+    if (!this.panel) return;
+    const now = new Date();
+    const { webview } = this.panel;
+    const asset = (name) => webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', name));
+    const { done, place } = this.journal.read();
+    webview.html = renderPage({
+      briefing: buildBriefing(repositories, done, now, dayStartsAt()),
+      notes: this.journal.notes(now, dayStartsAt()),
+      place,
+      now,
+      dayStartsAt: dayStartsAt(),
+      nonce: crypto.randomBytes(16).toString('hex'),
+      hasRepositories: repositories.length > 0,
+      unreadable,
+      script: asset('page.js'),
+      style: asset('page.css'),
+      cspSource: webview.cspSource,
+    });
+  }
+
+  /** Answers a click or typing on the page. Each `type` is a `data-action` in page.js. */
+  async receive({ type, value }) {
+    const { journal } = this;
+    if (type === 'notes') {
+      await journal.writeForTomorrow(value, new Date(), dayStartsAt());
+      this.panel?.webview.postMessage({ type: 'saved', text: value.trim() ? 'Saved. You will see it next time.' : '' });
+    } else if (type === 'done') {
+      await journal.finish(value, new Date());
+      await this.refresh();
+    } else if (type === 'place') {
+      const { place } = journal.read();
+      if (place) await openAt(vscode.Uri.parse(place.uri), place.line, place.label);
+    } else if (type === 'promise') {
+      await openAt(vscode.Uri.file(path.join(value.folder, value.file)), value.line, value.file);
+    } else if (type === 'copy') {
+      await copyStandup(journal);
+    } else if (type === 'week') {
+      await copyWeek(journal);
+    } else if (type === 'lookBack') {
+      await lookBack(journal);
+    } else if (type === 'folders') {
+      await vscode.commands.executeCommand('workbench.action.openSettings', 'kal.folders');
+    } else if (type === 'open') {
+      await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(value), { forceNewWindow: true });
+    }
+  }
+}
+
+/** In the evening, asks once for a note if there is none yet. Off until an hour is set. */
+async function remindInEvening(journal) {
+  const hour = settings().get('remindAt');
+  const now = new Date();
+  if (typeof hour !== 'number' || !isPastHour(hour, now, dayStartsAt())) return;
+  if (journal.notes(now, dayStartsAt()).forTomorrow.length) return;
+  if (!await journal.isFirstToday('remindedOn', now, dayStartsAt())) return;
+  const answer = await vscode.window.showInformationMessage('Before you stop: what should you pick up first tomorrow?', 'Write a Note', 'Not Today');
+  if (answer === 'Write a Note') await askForNote(journal);
+}
+
+function createButton() {
   const button = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, -100);
   button.text = '$(coffee) Kal';
   button.tooltip = 'Yesterday, and what is left open';
   button.command = 'kal.open';
   button.show();
+  return button;
+}
+
+async function activate(context) {
+  const journal = new Journal(context.globalState);
+  const page = new MorningPage(context, journal);
+
+  const openIfMorning = async () => {
+    if (settings().get('openEachMorning') && await journal.isFirstToday('openedOn', new Date(), dayStartsAt())) await page.open();
+  };
+  const remindIfEvening = () => {
+    if (vscode.window.state.focused) return remindInEvening(journal);
+    return undefined;
+  };
+  // Many people never close VS Code, so a day can also begin by coming back to it.
+  const greetOnReturn = async ({ focused }) => {
+    if (!focused) return;
+    await openIfMorning();
+    await remindInEvening(journal);
+  };
+  // The page never opens by the clock, because that would interrupt whoever works past the end of a day.
+  const clock = setInterval(remindIfEvening, CLOCK_MS);
+
   context.subscriptions.push(
-    button,
-    vscode.commands.registerCommand('kal.open', () => openPage(context, journal)),
+    createButton(),
+    vscode.commands.registerCommand('kal.open', () => page.open()),
     vscode.commands.registerCommand('kal.note', () => askForNote(journal)),
     vscode.commands.registerCommand('kal.standup', () => copyStandup(journal)),
+    vscode.commands.registerCommand('kal.week', () => copyWeek(journal)),
+    vscode.commands.registerCommand('kal.lookBack', () => lookBack(journal)),
+    vscode.window.onDidChangeWindowState(greetOnReturn),
+    followCursor(journal),
+    { dispose: () => clearInterval(clock) },
   );
-  followCursor(context, journal);
-  const openIfMorning = async () => {
-    if (settings().get('openEachMorning') && await journal.isFirstOpening(new Date(), dayStartsAt())) {
-      await openPage(context, journal);
-    }
-  };
-  // Many people never close VS Code, so a new day can also begin by coming back to it.
-  context.subscriptions.push(vscode.window.onDidChangeWindowState(({ focused }) => { if (focused) openIfMorning(); }));
   await openIfMorning();
 }
 

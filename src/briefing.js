@@ -1,59 +1,56 @@
-const { dayKey, describeDay, startOfDay } = require('./days');
+const { MORNING_DAYS, dayKey, describeDay, startOfDay } = require('./days');
+const { plural, withoutRepeats, workLines, workWhere } = require('./work');
+
+/** Every moment something was committed or ticked off. */
+const momentsOf = (repositories, done) => [...repositories.flatMap(({ commits }) => commits), ...done].map(({ time }) => time);
 
 /**
- * Sorts what git knows into the shape of a morning: the last day you worked,
- * today so far, and what is still open. Repositories with nothing to say are
- * left out of each part.
+ * Sorts what git and the journal know into the shape of a morning: the last day
+ * you worked, today so far, and what is still open.
  */
-function buildBriefing(repositories, now, dayStartsAt) {
+function buildBriefing(allRepositories, allDone, now, dayStartsAt) {
+  const repositories = withoutRepeats(allRepositories);
   const today = startOfDay(now, dayStartsAt);
-  const before = repositories.flatMap((repository) => repository.commits).filter((commit) => commit.time < today);
-  const lastCommit = before.reduce((latest, { time }) => (latest && latest > time ? latest : time), null);
-  const lastDay = lastCommit && dayKey(lastCommit, dayStartsAt);
-
-  const commitsWhere = (test) => repositories
-    .map(({ name, folder, commits }) => ({
-      name, folder, commits: commits.filter(test).sort((a, b) => a.time - b.time),
-    }))
-    .filter(({ commits }) => commits.length);
+  const earliest = new Date(today);
+  earliest.setDate(earliest.getDate() - MORNING_DAYS);
+  // Finished notes are kept for longer than commits are read, and must not make an old day look like the last one.
+  const done = allDone.filter(({ time }) => time >= earliest);
+  const lastTime = momentsOf(repositories, done)
+    .filter((time) => time < today)
+    .reduce((latest, time) => (latest && latest > time ? latest : time), null);
+  const lastDay = lastTime && dayKey(new Date(lastTime), dayStartsAt);
 
   return {
-    last: lastCommit && {
-      when: describeDay(lastCommit, now, dayStartsAt),
-      repositories: commitsWhere(({ time }) => time < today && dayKey(time, dayStartsAt) === lastDay),
+    last: lastTime && {
+      when: describeDay(new Date(lastTime), now, dayStartsAt),
+      ...workWhere((time) => time < today && dayKey(new Date(time), dayStartsAt) === lastDay, repositories, done),
     },
-    today: commitsWhere(({ time }) => time >= today),
-    open: repositories.filter(({ files, ahead, stashes }) => files.length || ahead || stashes),
+    today: workWhere((time) => time >= today, repositories, done),
+    open: repositories.filter(({ files, ahead, branches, stashes }) => files.length || ahead || branches.length || stashes),
+    promises: repositories.flatMap(({ name, folder, promises }) => promises.map((promise) => ({ ...promise, name, folder }))),
   };
 }
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
 /** "3 changed files, 1 commit to push" */
-function describeOpen({ files, ahead, stashes }) {
+function describeOpen({ files, ahead, branches, stashes }) {
   return [
     files.length && plural(files.length, 'changed file'),
     ahead && `${plural(ahead, 'commit')} to push`,
-    stashes && plural(stashes, 'stash').replace('stashs', 'stashes'),
+    branches.length && `${plural(branches.length, 'other branch', 'other branches')} to push`,
+    stashes && plural(stashes, 'stash', 'stashes'),
   ].filter(Boolean).join(', ');
 }
 
 const capitalise = (text) => text[0].toUpperCase() + text.slice(1);
 
-/** Plain text to paste into a chat. */
-function standupText(briefing, note) {
-  const list = (repositories) => repositories
-    .flatMap(({ name, commits }) => commits.map(({ subject }) => `- ${name}: ${subject}`));
-  const parts = [];
-  if (briefing.last) parts.push(`${capitalise(briefing.last.when.replace(/^on /, ''))}`, ...list(briefing.last.repositories), '');
-  parts.push('Today');
-  parts.push(...list(briefing.today));
-  if (note) parts.push(...note.split('\n').filter((line) => line.trim()).map((line) => `- ${line.trim()}`));
-  if (!note && !briefing.today.length) {
-    parts.push(...briefing.open.map((repository) => `- ${repository.name}: finish ${describeOpen(repository)}`));
-  }
-  if (parts.at(-1) === 'Today') parts.push('- ');
-  return parts.join('\n');
+/** What you did and what you will do. Without notes to go by, unfinished work stands in for the plan. */
+function standupText(briefing, notes) {
+  const { last, today, open } = briefing;
+  const plan = [...workLines(today), ...notes.map((note) => `- ${note}`)];
+  if (!plan.length) plan.push(...open.map((repository) => `- ${repository.name}: finish ${describeOpen(repository)}`));
+  if (!plan.length) plan.push('- ');
+  const done = last ? [capitalise(last.when.replace(/^on /, '')), ...workLines(last), ''] : [];
+  return [...done, 'Today', ...plan].join('\n');
 }
 
 module.exports = { buildBriefing, describeOpen, standupText };
